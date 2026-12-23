@@ -157,6 +157,56 @@ fn autocrlf_git(directory: &Path, args: &[&str]) -> Result<Output> {
 }
 
 #[test]
+fn update_replaces_an_outdated_pack_from_an_autocrlf_clone() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let cli = |arguments: &[&str], project: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rust-project-reference"));
+        command.args(arguments).arg(project);
+        command.current_dir(temporary.path());
+        command
+    };
+    // An exported pack holds everything that a reference repository needs.
+    successful(&mut cli(&["export"], temporary.path()))?;
+    let origin = temporary.path().join(".rust-reference");
+    autocrlf_git(&origin, &["init", "-q"])?;
+    autocrlf_git(&origin, &["add", "-A", "-f"])?;
+    autocrlf_git(&origin, &["commit", "-q", "-m", "Add reference pack"])?;
+    autocrlf_git(
+        temporary.path(),
+        &["clone", "-q", ".rust-reference", "reference"],
+    )?;
+    let project = temporary.path().join("project");
+    fs::create_dir(&project)?;
+    successful(&mut cli(&["--root", "reference", "export"], &project))?;
+    let policy = "docs/rust-expectations.md";
+    fs::write(
+        temporary.path().join("reference").join(policy),
+        "Stricter policy\n",
+    )?;
+    autocrlf_git(
+        &temporary.path().join("reference"),
+        &["commit", "-q", "-a", "-m", "Change a policy"],
+    )?;
+
+    let check = ["--root", "reference", "update", "--check"];
+    let output = cli(&check, &project).output()?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    ensure!(
+        !output.status.success(),
+        "An outdated pack passed the check"
+    );
+    ensure!(errors.contains("outdated; matches version"), "{errors}");
+
+    successful(&mut cli(&["--root", "reference", "update"], &project))?;
+
+    let installed = fs::read_to_string(project.join(".rust-reference").join(policy))?;
+    ensure!(installed == "Stricter policy\n", "{installed}");
+    let output = successful(&mut cli(&check, &project))?;
+    ensure!(String::from_utf8_lossy(&output.stdout).starts_with("Current "));
+    Ok(())
+}
+
+#[test]
 fn exported_pack_survives_autocrlf_checkout() -> Result<()> {
     let project = tempfile::tempdir()?;
     successful(

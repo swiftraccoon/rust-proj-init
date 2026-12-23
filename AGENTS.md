@@ -68,8 +68,8 @@ explicit toolchain above when running from the pack root. Its MSRV is Rust 1.88,
 which is tested separately in CI. The nested pin leaves consuming projects'
 toolchain selection to those projects.
 
-The sync and export commands use the Rust maintenance CLI. Fetching upstream
-sources also requires Git, curl for the web page, and network access. The first
-Cargo build downloads dependencies;
-subsequent integrity checks and exports work offline with the built binary or
-Cargo's cached dependencies. Reading references requires no tools or credentials.
+The sync, export, and update commands use the Rust maintenance CLI. Fetching
+upstream sources also requires Git, curl for the web page, and network access.
+The first Cargo build downloads dependencies; subsequent integrity checks,
+exports, and updates work offline with the built binary or Cargo's cached
+dependencies. Reading references requires no tools or credentials.

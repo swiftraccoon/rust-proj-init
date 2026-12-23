@@ -1,3 +1,7 @@
+# Check out every pack file with LF line endings on every platform, so that a
+# copy can be compared with the committed versions byte for byte.
+* text=auto eol=lf
+
 # Snapshot bytes must match references/manifest.json on every platform, so Git
 # must never convert line endings under references/. Upstream snapshots may carry
 # their own `text=auto`; the explicit `eol=lf` keeps their checkouts byte-exact.

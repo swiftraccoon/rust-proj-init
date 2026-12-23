@@ -4,16 +4,19 @@ use std::env;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use rust_project_reference::{export, reference_root, report, sync};
+use rust_project_reference::{export, reference_root, report, sync, update};
 
 const USAGE: &str = "Rust project reference maintenance
 
 Usage:
   rust-project-reference [--root PATH] sync [--check | --locked] [--force] [SOURCE ...]
   rust-project-reference [--root PATH] export PROJECT
+  rust-project-reference [--root PATH] update [--check | --force] PROJECT ...
 
 sync      Fetch upstream sources; --check verifies offline; --locked restores recorded revisions.
 export    Copy the complete pack into PROJECT/.rust-reference without overwriting project files.
+update    Replace each PROJECT/.rust-reference with the committed pack; --check only reports.
+          A copy with local changes is left alone unless --force is given.
 
 The pack root defaults to the reference library containing tools/reference-maintenance.
 Git, curl, and network access are required to fetch upstream content.";
@@ -75,16 +78,25 @@ fn run() -> Result<()> {
                 export.destination.display()
             ))?;
             report("Merge .rust-reference/templates/AGENTS.md into the project's AGENTS.md.")?;
-            if !export.ignored_by_git.is_empty() {
-                let examples: Vec<_> = export.ignored_by_git.iter().take(3).cloned().collect();
-                eprintln!(
-                    "Warning: the project's Git ignore rules exclude {} pack file(s), \
-                     including {}. Adjust .gitignore before committing, or the committed \
-                     pack will be incomplete.",
-                    export.ignored_by_git.len(),
-                    examples.join(", ")
-                );
+            export::warn_ignored(&export.ignored_by_git);
+        }
+        "update" => {
+            let mut options = update::Options::default();
+            let mut projects = Vec::new();
+            for argument in args {
+                match argument.to_str() {
+                    Some("--check") => options.check = true,
+                    Some("--force") => options.force = true,
+                    Some("--help" | "-h") => {
+                        report(USAGE)?;
+                        return Ok(());
+                    }
+                    Some(flag) if flag.starts_with('-') => bail!("Unknown option: {flag}"),
+                    _ => projects.push(PathBuf::from(argument)),
+                }
             }
+            ensure!(!projects.is_empty(), "update requires a project path");
+            update::run(&root, &projects, options)?;
         }
         other => bail!("Unknown command: {other}\n\n{USAGE}"),
     }

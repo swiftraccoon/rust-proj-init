@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{Context, Result, bail, ensure};
+use tempfile::TempDir;
 
 use crate::sync::{self, Options};
 use crate::{git, manifest};
 
-const PACK_NAME: &str = ".rust-reference";
+/// The directory that holds a project's copy of the pack.
+pub(crate) const PACK_NAME: &str = ".rust-reference";
 const REQUIRED_ENTRIES: &[&str] = &[
     "README.md",
     "AGENTS.md",
@@ -33,12 +35,50 @@ pub struct Export {
     pub ignored_by_git: Vec<String>,
 }
 
+/// A copy of the pack inside the project that will receive it. Dropping it
+/// removes everything that has not been moved out.
+#[derive(Debug)]
+pub(crate) struct Staged {
+    /// The temporary directory that contains `pack`.
+    pub(crate) directory: TempDir,
+    /// The copied pack.
+    pub(crate) pack: PathBuf,
+}
+
 /// Export the complete reference pack into an existing project directory.
 ///
 /// # Errors
 /// Returns an error if the pack is incomplete or holds unverified content, if
 /// the project is missing or already has a pack, or if copying fails.
 pub fn run(root: &Path, project: &Path) -> Result<Export> {
+    let (root, project) = resolve(root, project)?;
+    let destination = project.join(PACK_NAME);
+    ensure_absent(&destination)?;
+    let staged = stage(&root, &project)?;
+    sync::run(
+        &staged.pack,
+        &[],
+        Options {
+            check: true,
+            locked: false,
+            force: false,
+        },
+    )
+    .context("Copied reference snapshots failed their integrity check")?;
+
+    let mut paths = Vec::new();
+    relative_files(&staged.pack, &staged.pack, &mut paths)?;
+    paths.sort();
+    ensure_absent(&destination)?;
+    fs::rename(&staged.pack, &destination).context("Cannot install the staged reference pack")?;
+    Ok(Export {
+        destination,
+        ignored_by_git: ignored_files(&project, &paths),
+    })
+}
+
+/// Resolve the pack root and a project directory, which must lie outside it.
+pub(crate) fn resolve(root: &Path, project: &Path) -> Result<(PathBuf, PathBuf)> {
     let root = root
         .canonicalize()
         .context("The source reference workspace does not exist")?;
@@ -50,8 +90,12 @@ pub fn run(root: &Path, project: &Path) -> Result<Export> {
         !project.starts_with(&root),
         "Choose a project outside the reference workspace"
     );
-    let destination = project.join(PACK_NAME);
-    ensure_absent(&destination)?;
+    Ok((root, project))
+}
+
+/// Copy the pack at `root` into a temporary directory inside `project`, from
+/// which it can be renamed into place.
+pub(crate) fn stage(root: &Path, project: &Path) -> Result<Staged> {
     for entry in REQUIRED_ENTRIES {
         ensure!(
             root.join(entry).exists(),
@@ -70,18 +114,18 @@ pub fn run(root: &Path, project: &Path) -> Result<Export> {
         root.join("references/manifest.json").is_file(),
         "Missing references/manifest.json; fetch references before exporting"
     );
-    let managed: BTreeSet<String> = manifest::read(&root)?.sources.into_keys().collect();
+    let managed: BTreeSet<String> = manifest::read(root)?.sources.into_keys().collect();
 
-    let temporary = tempfile::Builder::new()
+    let directory = tempfile::Builder::new()
         .prefix(".rust-reference-export-")
-        .tempdir_in(&project)
+        .tempdir_in(project)
         .context("Cannot stage the reference pack in the destination project")?;
-    let staged = temporary.path().join(PACK_NAME);
-    fs::create_dir(&staged)?;
+    let pack = directory.path().join(PACK_NAME);
+    fs::create_dir(&pack)?;
     for entry in REQUIRED_ENTRIES.iter().chain(OPTIONAL_ENTRIES) {
         let source = root.join(entry);
         if source.exists() {
-            let destination = staged.join(entry);
+            let destination = pack.join(entry);
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -92,39 +136,47 @@ pub fn run(root: &Path, project: &Path) -> Result<Export> {
             }
         }
     }
-    sync::run(
-        &staged,
-        &[],
-        Options {
-            check: true,
-            locked: false,
-            force: false,
-        },
-    )
-    .context("Copied reference snapshots failed their integrity check")?;
+    Ok(Staged { directory, pack })
+}
 
-    let mut paths = Vec::new();
-    relative_files(&staged, &staged, &mut paths)?;
-    paths.sort();
-    ensure_absent(&destination)?;
-    fs::rename(&staged, &destination).context("Cannot install the staged reference pack")?;
-    // Git needs the installed .gitignore hierarchy to apply the pack's own
-    // rules and negations. Failure of this advisory check must not make an
-    // already installed pack look like a failed export.
-    let ignored_by_git = match ignored_by_git(&project, &paths) {
-        Ok(ignored) => ignored,
-        Err(error) => {
-            eprintln!(
-                "Warning: reference pack installed, but its Git ignore rules could not be checked: \
-                 {error:#}"
-            );
-            Vec::new()
-        }
-    };
-    Ok(Export {
-        destination,
-        ignored_by_git,
+/// Report whether an export copies the file at `name`, a path in the pack.
+pub(crate) fn includes(name: &str) -> bool {
+    let path = Path::new(name);
+    REQUIRED_ENTRIES
+        .iter()
+        .chain(OPTIONAL_ENTRIES)
+        .any(|entry| path.starts_with(entry))
+        && !path.file_name().is_some_and(manifest::is_os_metadata)
+        && (path.starts_with("references") || !path.ancestors().any(excluded))
+}
+
+/// List the installed pack files that the project's Git ignore rules exclude.
+///
+/// Git needs the installed .gitignore hierarchy to apply the pack's own rules
+/// and negations. Failure of this advisory check must not make an already
+/// installed pack look like a failed export.
+pub(crate) fn ignored_files(project: &Path, paths: &[String]) -> Vec<String> {
+    ignored_by_git(project, paths).unwrap_or_else(|error| {
+        eprintln!(
+            "Warning: reference pack installed, but its Git ignore rules could not be checked: \
+             {error:#}"
+        );
+        Vec::new()
     })
+}
+
+/// Warn that a commit would leave out the pack files `ignored`, if there are any.
+pub fn warn_ignored(ignored: &[String]) {
+    if ignored.is_empty() {
+        return;
+    }
+    let examples: Vec<_> = ignored.iter().take(3).map(String::as_str).collect();
+    eprintln!(
+        "Warning: the project's Git ignore rules exclude {} pack file(s), including {}. \
+         Adjust .gitignore before committing, or the committed pack will be incomplete.",
+        ignored.len(),
+        examples.join(", ")
+    );
 }
 
 /// Ask the project's Git which pack paths its ignore rules would exclude from a
@@ -181,7 +233,7 @@ fn relative_files(root: &Path, directory: &Path, paths: &mut Vec<String>) -> Res
 fn ensure_absent(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => bail!(
-            "Reference pack already exists; refusing to overwrite: {}",
+            "Reference pack already exists; refusing to overwrite: {}; use update to replace it",
             path.display()
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -266,7 +318,7 @@ fn excluded(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
@@ -493,7 +545,7 @@ mod tests {
 
     /// A fixture whose `references/` is a verbatim copy of this repository's
     /// snapshots, so the exporter's integrity check passes.
-    fn fixture_with_references(parent: &Path) -> Result<PathBuf> {
+    pub(crate) fn fixture_with_references(parent: &Path) -> Result<PathBuf> {
         let source = fixture(parent)?;
         fs::remove_dir_all(source.join("references"))?;
         copy_entry(

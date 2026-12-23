@@ -20,27 +20,39 @@ pub struct Options {
     pub force: bool,
 }
 
-/// How a snapshot directory differs from its manifest entry.
+/// How a set of files differs from its record.
 #[derive(Debug, Default)]
-struct Differences {
-    /// Recorded files that are absent from the directory.
+pub(crate) struct Differences {
+    /// Recorded files that are absent.
     missing: Vec<String>,
     /// Files whose content differs from the record, or that the record lacks.
     changed: Vec<String>,
 }
 
 impl Differences {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.missing.is_empty() && self.changed.is_empty()
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn len(&self) -> usize {
+        self.missing.len() + self.changed.len()
+    }
+
+    pub(crate) fn summary(&self) -> String {
         summarize(self.changed.iter().chain(&self.missing))
     }
 }
 
+/// Name the first few paths and count the rest.
 fn summarize<'a>(paths: impl Iterator<Item = &'a String>) -> String {
-    paths.take(8).cloned().collect::<Vec<_>>().join(", ")
+    let paths: Vec<_> = paths.map(String::as_str).collect();
+    let (shown, hidden) = paths.split_at(paths.len().min(8));
+    let shown = shown.join(", ");
+    if hidden.is_empty() {
+        shown
+    } else {
+        format!("{shown}, and {} more", hidden.len())
+    }
 }
 
 fn differences(directory: &Path, expected: &BTreeMap<String, String>) -> Result<Differences> {
@@ -49,6 +61,14 @@ fn differences(directory: &Path, expected: &BTreeMap<String, String>) -> Result<
     } else {
         BTreeMap::new()
     };
+    Ok(compare(&actual, expected))
+}
+
+/// Compare file hashes keyed by path with the `expected` record of them.
+pub(crate) fn compare(
+    actual: &BTreeMap<String, String>,
+    expected: &BTreeMap<String, String>,
+) -> Differences {
     let mut differences = Differences::default();
     for (path, hash) in expected {
         match actual.get(path) {
@@ -64,7 +84,7 @@ fn differences(directory: &Path, expected: &BTreeMap<String, String>) -> Result<
             .cloned(),
     );
     differences.changed.sort();
-    Ok(differences)
+    differences
 }
 
 fn promote(references: &Path, staging: &Path, ids: &[String], manifest: &Manifest) -> Result<()> {
@@ -329,12 +349,12 @@ pub fn run(root: &Path, source_ids: &[String], options: Options) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Command;
     use tempfile::TempDir;
 
-    fn git(directory: &Path, args: &[&str]) -> Result<()> {
+    pub(crate) fn git(directory: &Path, args: &[&str]) -> Result<()> {
         let output = Command::new("git")
             .args([
                 "-c",
@@ -544,6 +564,14 @@ mod tests {
             "first version\n"
         );
         Ok(())
+    }
+
+    #[test]
+    fn summary_counts_the_paths_it_omits() {
+        let paths: Vec<_> = (0..10).map(|number| format!("{number}.md")).collect();
+        assert_eq!(summarize(paths.iter().take(2)), "0.md, 1.md");
+        let summary = summarize(paths.iter());
+        assert!(summary.ends_with("7.md, and 2 more"), "{summary}");
     }
 
     #[test]

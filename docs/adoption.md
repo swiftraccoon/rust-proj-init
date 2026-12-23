@@ -15,9 +15,9 @@ Git metadata, build output, and caches, verifies the copied snapshots, and refus
 to replace an existing `.rust-reference/`. The pack includes the optional Rust
 maintenance crate and lockfile under `tools/reference-maintenance/`, with an
 independent Cargo workspace boundary. Reading the guides requires no Cargo.
-The pack's root `.gitattributes` stops Git from converting line endings under
-`references/`, so snapshot hashes verify on Windows checkouts, including those
-made with `core.autocrlf=true`. Keep that file with the pack.
+The pack's root `.gitattributes` keeps LF line endings on every platform,
+including Windows checkouts made with `core.autocrlf=true`, so snapshot hashes
+verify and `update` recognizes unmodified copies. Keep that file with the pack.
 
 Authored guidance, templates, and tooling use [0BSD](../LICENSE), which permits
 reuse without attribution or notice retention. Exports include `LICENSE`.
@@ -50,6 +50,35 @@ The shared-checkout approach depends on that path being available. A copied pack
 has no such dependency. Keep the source directories and manifest together when
 copying by other means. Preserve hidden upstream files and license notices;
 copying only a README or a list of links does not carry the reference material.
+
+## Update copied packs
+
+From the reference repository root, name every project that holds a copy:
+
+```sh
+cargo run --locked --manifest-path tools/reference-maintenance/Cargo.toml -- update --check /path/to/project /path/to/another
+cargo run --locked --manifest-path tools/reference-maintenance/Cargo.toml -- update /path/to/project /path/to/another
+```
+
+`update` replaces each project's `.rust-reference/` with the pack committed at
+`HEAD` and leaves the project's other files alone. It first compares the copy
+with every committed version of the pack. A copy that matches one of them exactly
+is safe to replace. A copy that matches none has local changes, so `update` lists
+the files that differ and keeps the copy. Move changes worth keeping into the
+reference repository or the project's own instructions, then use `--force` to
+discard the rest. `--check` reports outdated and modified copies without
+replacing any, and fails if it finds one.
+
+The comparison needs the repository's full Git history, so run `update` from a
+complete clone, not from a copied pack. Commit changes to the pack first: `update`
+refuses to install uncommitted content, because a later update could not
+recognize it. Build output and caches inside a copy are removed with it. If a
+replacement fails, the previous copy is put back; the other projects are still
+updated.
+
+Commit the updated pack in each project. `update` reports when the `AGENTS.md`
+template changed and needs merging again, and gives the same warning as the
+exporter about files that Git would ignore.
 
 ## Establish the consuming project's decisions
 
@@ -163,8 +192,3 @@ is Rust 1.88. Run Cargo from that crate's directory to select the pin
 automatically, or use `cargo +1.100.1` from the pack root. `--manifest-path`
 selects a Cargo manifest without selecting its directory's Rustup toolchain.
 The nested pin does not select a toolchain for the consuming project.
-
-To update an existing copied pack from the central workspace, first review any
-local changes in that pack. Export into a temporary project directory, compare
-the two copies, and replace or merge deliberately. The exporter never overwrites
-an existing pack, and refreshing only updates upstream snapshots, not our policies.

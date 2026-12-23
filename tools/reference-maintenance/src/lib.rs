@@ -1,10 +1,11 @@
-//! Maintain local, pinned reference material and export it into Rust projects.
+//! Maintain local, pinned reference material and keep copies of it in Rust projects.
 
 pub mod export;
 pub mod git;
 pub mod manifest;
 pub mod sources;
 pub mod sync;
+pub mod update;
 pub mod web;
 
 /// Print a status line to standard output, treating a closed pipe as success so

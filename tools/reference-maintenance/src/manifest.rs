@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -196,12 +196,27 @@ pub fn is_os_metadata(name: &OsStr) -> bool {
 /// Returns an error if a file or directory cannot be read, or if `directory`
 /// holds a symlink, another special file, or a path that is not UTF-8.
 pub fn inventory(directory: &Path) -> Result<BTreeMap<String, String>> {
+    inventory_except(directory, &[])
+}
+
+/// Hash files as [`inventory`] does, leaving out the directories `skipped`,
+/// which are paths within `directory`.
+pub(crate) fn inventory_except(
+    directory: &Path,
+    skipped: &[&str],
+) -> Result<BTreeMap<String, String>> {
+    let skipped: Vec<_> = skipped.iter().map(|path| directory.join(path)).collect();
     let mut files = BTreeMap::new();
-    visit(directory, directory, &mut files)?;
+    visit(directory, directory, &skipped, &mut files)?;
     Ok(files)
 }
 
-fn visit(root: &Path, directory: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+fn visit(
+    root: &Path,
+    directory: &Path,
+    skipped: &[PathBuf],
+    files: &mut BTreeMap<String, String>,
+) -> Result<()> {
     let metadata = fs::symlink_metadata(directory)
         .with_context(|| format!("Read snapshot directory {}", directory.display()))?;
     ensure!(
@@ -230,7 +245,9 @@ fn visit(root: &Path, directory: &Path, files: &mut BTreeMap<String, String>) ->
             continue;
         }
         if kind.is_dir() {
-            visit(root, &path, files)?;
+            if !skipped.contains(&path) {
+                visit(root, &path, skipped, files)?;
+            }
         } else if kind.is_file() {
             let relative = path.strip_prefix(root)?;
             let name = relative

@@ -62,6 +62,10 @@ instructions untouched, refuses to overwrite an existing reference pack, and
 warns when the project's Git ignore rules would drop part of the pack. The
 copied `.gitattributes` keeps snapshot bytes exact on every platform.
 
+To bring copies up to date, run `update` with the path of each project. It
+replaces copies that match a committed version of this pack and leaves copies with
+local changes alone. See [updating copied packs](docs/adoption.md#update-copied-packs).
+
 You can also keep this repository beside your projects and add its absolute path
 to their agent instructions. [Adoption examples](docs/adoption.md) cover both approaches.
 
@@ -104,9 +108,10 @@ ignored `.cache/upstreams/`; reading or copying the references does not depend o
 those caches. No submodule initialization is required.
 
 After building, `tools/reference-maintenance/target/debug/rust-project-reference`
-can run `sync --check` and `export` offline. Use `--root /path/to/reference-pack`
-before the command to select a different pack; the default is the reference root,
-two directories above the maintenance crate's manifest used to build the tool.
+can run `sync --check`, `export`, and `update` offline. Use
+`--root /path/to/reference-pack` before the command to select a different pack;
+the default is the reference root, two directories above the maintenance crate's
+manifest used to build the tool.
 
 The nested maintenance crate has its own workspace boundary, so copying the pack
 inside another Cargo workspace does not change that project's members. The

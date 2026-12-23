@@ -1,5 +1,6 @@
 //! Export pinned Git source files without copying repository metadata.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, Cursor, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -7,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::manifest::Source;
+use crate::manifest::{self, Source};
 
 /// Recorded in a source's `transformations` when its tree held symlinks.
 pub const SYMLINK_TRANSFORMATION: &str =
@@ -43,7 +44,7 @@ pub(crate) fn command(directory: Option<&Path>) -> Command {
     command
 }
 
-fn output(directory: Option<&Path>, arguments: &[&str]) -> Result<Vec<u8>> {
+pub(crate) fn output(directory: Option<&Path>, arguments: &[&str]) -> Result<Vec<u8>> {
     let output = command(directory)
         .args(arguments)
         .output()
@@ -67,7 +68,8 @@ struct Entry {
 /// tracked symlink had to be materialized as a copy of its target.
 fn export(cache: &Path, commit: &str, selection: &[String], destination: &Path) -> Result<bool> {
     let entries = tracked_entries(cache, commit, selection)?;
-    let mut blobs = Cursor::new(batch_blobs(cache, &entries)?);
+    let object_ids = entries.iter().map(|entry| entry.object_id.as_str());
+    let mut blobs = Cursor::new(batch_blobs(cache, object_ids)?);
     let mut links = Vec::new();
     for entry in entries {
         let content = next_blob(&mut blobs, &entry.object_id)?;
@@ -93,6 +95,37 @@ fn export(cache: &Path, commit: &str, selection: &[String], destination: &Path) 
     let materialized = !links.is_empty();
     materialize_links(links, &destination.canonicalize()?)?;
     Ok(materialized)
+}
+
+/// Hash every file in the tree at `commit`, keyed by path. `digests` carries the
+/// hash of each blob between calls, because most commits share their blobs.
+pub(crate) fn tree_hashes(
+    repository: &Path,
+    commit: &str,
+    digests: &mut BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    let entries = tracked_entries(repository, commit, &[])?;
+    let unread: Vec<_> = entries
+        .iter()
+        .map(|entry| entry.object_id.as_str())
+        .filter(|object_id| !digests.contains_key(*object_id))
+        .collect();
+    if !unread.is_empty() {
+        let mut blobs = Cursor::new(batch_blobs(repository, unread.iter().copied())?);
+        for object_id in unread {
+            let content = next_blob(&mut blobs, object_id)?;
+            digests.insert(object_id.to_owned(), manifest::digest(&content));
+        }
+    }
+    entries
+        .into_iter()
+        .map(|entry| {
+            let digest = digests
+                .get(&entry.object_id)
+                .with_context(|| format!("missing Git blob: {}", entry.object_id))?;
+            Ok((entry.name, digest.clone()))
+        })
+        .collect()
 }
 
 /// List the files that `selection` covers in the tree at `commit`.
@@ -144,14 +177,14 @@ fn parse_entry(record: &[u8]) -> Result<Entry> {
     })
 }
 
-/// Read every entry's content in the format of `git cat-file --batch`.
+/// Read each blob's content in the format of `git cat-file --batch`.
 ///
 /// Batch reads preserve tracked files marked export-ignore and request only
 /// selected blobs from partial clones of the Rust compiler repository.
-fn batch_blobs(cache: &Path, entries: &[Entry]) -> Result<Vec<u8>> {
+fn batch_blobs<'a>(cache: &Path, object_ids: impl Iterator<Item = &'a str>) -> Result<Vec<u8>> {
     let mut input = String::new();
-    for entry in entries {
-        input.push_str(&entry.object_id);
+    for object_id in object_ids {
+        input.push_str(object_id);
         input.push('\n');
     }
     let mut child = command(Some(cache))
