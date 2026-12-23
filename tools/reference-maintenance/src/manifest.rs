@@ -11,21 +11,33 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
+/// One upstream source: its definition in the tool, and in the manifest also
+/// the record of what was retrieved.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Source {
+    /// The retrieval method, `git` or `web`.
     pub kind: String,
+    /// The repository or page to retrieve.
     pub url: String,
+    /// The Git branch that a refresh follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The repository paths to keep; an empty list keeps every tracked file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selection: Vec<String>,
+    /// A description of the licenses that cover the content.
     pub license: String,
+    /// The ways in which the stored files differ from the upstream files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transformations: Vec<String>,
+    /// The retrieved Git commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The retrieval time as an RFC 3339 timestamp in UTC.
     #[serde(default)]
     pub retrieved_at: String,
+    /// The SHA-256 hash of each file, keyed by its `/`-separated path within
+    /// the snapshot.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
 }
@@ -55,9 +67,12 @@ impl Source {
     }
 }
 
+/// The contents of `references/manifest.json`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Manifest {
+    /// The format version. The tool supports version 1.
     pub schema_version: u32,
+    /// The recorded sources, keyed by source ID.
     pub sources: BTreeMap<String, Source>,
 }
 
@@ -70,6 +85,12 @@ impl Default for Manifest {
     }
 }
 
+/// Read `references/manifest.json` below `root`, or return an empty manifest if
+/// the file does not exist.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or parsed, or if its format
+/// version is unsupported.
 pub fn read(root: &Path) -> Result<Manifest> {
     let path = root.join("references/manifest.json");
     let raw = match fs::read(&path) {
@@ -147,10 +168,13 @@ fn format_timestamp(value: OffsetDateTime) -> Result<String> {
         .format(&Rfc3339)?)
 }
 
+/// Return the SHA-256 hash of `data` in lowercase hexadecimal.
+#[must_use]
 pub fn digest(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
-        .map(|byte| format!("{byte:02x}"))
+        .flat_map(|byte| [byte >> 4, byte & 0xf])
+        .filter_map(|nibble| char::from_digit(nibble.into(), 16))
         .collect()
 }
 
@@ -165,6 +189,12 @@ pub fn is_os_metadata(name: &OsStr) -> bool {
     )
 }
 
+/// Hash every file below `directory`, keyed by its `/`-separated relative path.
+/// Desktop metadata files are skipped.
+///
+/// # Errors
+/// Returns an error if a file or directory cannot be read, or if `directory`
+/// holds a symlink, another special file, or a path that is not UTF-8.
 pub fn inventory(directory: &Path) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     visit(directory, directory, &mut files)?;

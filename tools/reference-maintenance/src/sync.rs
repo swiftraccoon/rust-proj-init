@@ -12,8 +12,11 @@ use crate::{git, sources, web};
 /// Select verification, pinned restoration, and overwrite behavior.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
+    /// Verify the snapshots offline without changing them.
     pub check: bool,
+    /// Restore the recorded content instead of retrieving current content.
     pub locked: bool,
+    /// Replace snapshots even if that discards local changes.
     pub force: bool,
 }
 
@@ -106,6 +109,138 @@ fn promote(references: &Path, staging: &Path, ids: &[String], manifest: &Manifes
     Ok(())
 }
 
+/// List the requested sources once each, or every source if none is named.
+fn selected_ids(source_ids: &[String], configs: &BTreeMap<String, Source>) -> Result<Vec<String>> {
+    if source_ids.is_empty() {
+        return Ok(configs.keys().cloned().collect());
+    }
+    let mut seen = BTreeSet::new();
+    let ids: Vec<_> = source_ids
+        .iter()
+        .filter(|id| seen.insert((*id).clone()))
+        .cloned()
+        .collect();
+    for id in &ids {
+        ensure!(
+            configs.contains_key(id),
+            "unknown source {id}; choose: {}",
+            configs.keys().cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(ids)
+}
+
+/// Verify a snapshot against its manifest entry, and the entry against `config`.
+fn check(id: &str, directory: &Path, config: &Source, recorded: Option<&Source>) -> Result<()> {
+    let recorded = recorded.with_context(|| format!("{id}: missing manifest entry"))?;
+    let drift = recorded.provenance_drift(config);
+    ensure!(
+        drift.is_empty(),
+        "{id}: manifest provenance differs from the source configuration ({}); \
+         run sync {id} to refresh",
+        drift.join(", ")
+    );
+    let differences = differences(directory, &recorded.files)?;
+    ensure!(
+        differences.is_empty(),
+        "{id}: snapshot differs: {}",
+        differences.summary()
+    );
+    crate::report(format_args!("OK {id}: {} files", recorded.files.len()))?;
+    Ok(())
+}
+
+/// Decide whether to replace a snapshot, refusing to discard local work unless
+/// `options` force it. Only a locked restore can leave a snapshot in place.
+fn needs_replacement(
+    id: &str,
+    directory: &Path,
+    config: &Source,
+    recorded: Option<&Source>,
+    options: Options,
+) -> Result<bool> {
+    if options.locked {
+        let recorded = recorded
+            .with_context(|| format!("{id}: --locked requires an existing manifest entry"))?;
+        if options.force {
+            return Ok(true);
+        }
+        let differences = differences(directory, &recorded.files)?;
+        if differences.is_empty() && recorded.provenance_drift(config).is_empty() {
+            crate::report(format_args!(
+                "Unchanged {id}: {} files",
+                recorded.files.len()
+            ))?;
+            return Ok(false);
+        }
+        // Restoring recreates missing files; edits and additions are local
+        // work that only --force may discard.
+        ensure!(
+            differences.changed.is_empty(),
+            "{id}: local changes detected ({}); preserve them or use --force to replace",
+            summarize(differences.changed.iter())
+        );
+    } else if !options.force {
+        let local = if let Some(recorded) = recorded {
+            let differences = differences(directory, &recorded.files)?;
+            (!differences.is_empty()).then(|| differences.summary())
+        } else if fs::symlink_metadata(directory).is_ok() {
+            Some("unmanaged snapshot directory".to_owned())
+        } else {
+            None
+        };
+        if let Some(local) = local {
+            bail!(
+                "{id}: local changes detected ({local}); preserve them or use --force to replace"
+            );
+        }
+    }
+    Ok(true)
+}
+
+/// Retrieve a source into the empty directory `destination` and describe it.
+/// A locked restore passes the `recorded` entry, which the result must match.
+fn retrieve(
+    root: &Path,
+    id: &str,
+    config: &Source,
+    recorded: Option<&Source>,
+    destination: &Path,
+) -> Result<Source> {
+    // A locked restore reproduces the recorded content; descriptive metadata
+    // such as the license text comes from the current configuration.
+    let pinned = recorded.map(|recorded| Source {
+        license: config.license.clone(),
+        ..recorded.clone()
+    });
+    let retrieval = pinned.as_ref().unwrap_or(config);
+    let mut source = match retrieval.kind.as_str() {
+        "git" => git::snapshot(root, id, retrieval, destination, recorded)?,
+        "web" => web::snapshot(root, retrieval, destination, recorded)?,
+        kind => bail!("{id}: unsupported source kind {kind}"),
+    };
+    source.retrieved_at = match recorded {
+        Some(recorded) => manifest::canonical_timestamp(&recorded.retrieved_at)?,
+        None => manifest::timestamp_now()?,
+    };
+    source.files = manifest::inventory(destination)?;
+    if let Some(recorded) = recorded {
+        // Content and provenance must reproduce the record; descriptive and
+        // derived fields are refreshed from the current tool.
+        let expected = Source {
+            license: source.license.clone(),
+            transformations: source.transformations.clone(),
+            retrieved_at: source.retrieved_at.clone(),
+            ..recorded.clone()
+        };
+        ensure!(
+            source == expected,
+            "{id}: pinned snapshot does not match manifest"
+        );
+    }
+    Ok(source)
+}
+
 fn run_with_sources(
     root: &Path,
     source_ids: &[String],
@@ -116,23 +251,7 @@ fn run_with_sources(
         !(options.check && options.locked),
         "--check and --locked cannot be combined"
     );
-    let ids: Vec<_> = if source_ids.is_empty() {
-        configs.keys().cloned().collect()
-    } else {
-        let mut seen = BTreeSet::new();
-        source_ids
-            .iter()
-            .filter(|id| seen.insert((*id).clone()))
-            .cloned()
-            .collect()
-    };
-    for id in &ids {
-        ensure!(
-            configs.contains_key(id),
-            "unknown source {id}; choose: {}",
-            configs.keys().cloned().collect::<Vec<_>>().join(", ")
-        );
-    }
+    let ids = selected_ids(source_ids, configs)?;
     let references = root.join("references");
     if let Ok(metadata) = fs::symlink_metadata(&references) {
         ensure!(
@@ -148,63 +267,17 @@ fn run_with_sources(
         );
     }
     let mut work = Vec::new();
-    for id in &ids {
-        let destination = references.join(id);
-        let config = &configs[id];
-        let old = manifest.sources.get(id);
+    for id in ids {
+        let directory = references.join(&id);
+        let config = &configs[&id];
+        let recorded = manifest.sources.get(&id);
         if options.check {
-            let old = old.with_context(|| format!("{id}: missing manifest entry"))?;
-            let drift = old.provenance_drift(config);
-            ensure!(
-                drift.is_empty(),
-                "{id}: manifest provenance differs from the source configuration ({}); \
-                 run sync {id} to refresh",
-                drift.join(", ")
-            );
-            let differences = differences(&destination, &old.files)?;
-            ensure!(
-                differences.is_empty(),
-                "{id}: snapshot differs: {}",
-                differences.summary()
-            );
-            crate::report(format_args!("OK {id}: {} files", old.files.len()))?;
-            continue;
+            check(&id, &directory, config, recorded)?;
+        } else if needs_replacement(&id, &directory, config, recorded, options)? {
+            work.push(id);
         }
-        if options.locked {
-            let old =
-                old.with_context(|| format!("{id}: --locked requires an existing manifest entry"))?;
-            if !options.force {
-                let differences = differences(&destination, &old.files)?;
-                if differences.is_empty() && old.provenance_drift(config).is_empty() {
-                    crate::report(format_args!("Unchanged {id}: {} files", old.files.len()))?;
-                    continue;
-                }
-                // Restoring recreates missing files; edits and additions are local
-                // work that only --force may discard.
-                ensure!(
-                    differences.changed.is_empty(),
-                    "{id}: local changes detected ({}); preserve them or use --force to replace",
-                    summarize(differences.changed.iter())
-                );
-            }
-        } else if !options.force {
-            let local = if let Some(old) = old {
-                let differences = differences(&destination, &old.files)?;
-                (!differences.is_empty()).then(|| differences.summary())
-            } else if fs::symlink_metadata(&destination).is_ok() {
-                Some("unmanaged snapshot directory".to_owned())
-            } else {
-                None
-            };
-            if let Some(local) = local {
-                bail!(
-                    "{id}: local changes detected ({local}); preserve them or use --force to replace"
-                );
-            }
-        }
-        work.push(id.clone());
     }
-    if options.check || work.is_empty() {
+    if work.is_empty() {
         return Ok(());
     }
     fs::create_dir_all(&references)?;
@@ -215,43 +288,8 @@ fn run_with_sources(
     for id in &work {
         let destination = staging.path().join(id);
         fs::create_dir(&destination)?;
-        let config = &configs[id];
-        let old = if options.locked {
-            manifest.sources.get(id)
-        } else {
-            None
-        };
-        // A locked restore reproduces the recorded content; descriptive metadata
-        // such as the license text comes from the current configuration.
-        let pinned = old.map(|old| Source {
-            license: config.license.clone(),
-            ..old.clone()
-        });
-        let retrieval = pinned.as_ref().unwrap_or(config);
-        let mut source = match retrieval.kind.as_str() {
-            "git" => git::snapshot(root, id, retrieval, &destination, old)?,
-            "web" => web::snapshot(root, retrieval, &destination, old)?,
-            kind => bail!("{id}: unsupported source kind {kind}"),
-        };
-        source.retrieved_at = match old {
-            Some(old) => manifest::canonical_timestamp(&old.retrieved_at)?,
-            None => manifest::timestamp_now()?,
-        };
-        source.files = manifest::inventory(&destination)?;
-        if let Some(old) = old {
-            // Content and provenance must reproduce the record; descriptive and
-            // derived fields are refreshed from the current tool.
-            let expected = Source {
-                license: source.license.clone(),
-                transformations: source.transformations.clone(),
-                retrieved_at: source.retrieved_at.clone(),
-                ..old.clone()
-            };
-            ensure!(
-                source == expected,
-                "{id}: pinned snapshot does not match manifest"
-            );
-        }
+        let recorded = manifest.sources.get(id).filter(|_| options.locked);
+        let source = retrieve(root, id, &configs[id], recorded, &destination)?;
         pending.insert(id.clone(), source);
     }
     for (id, source) in &pending {
@@ -273,7 +311,7 @@ fn run_with_sources(
         let revision = source.commit.as_deref().unwrap_or("web");
         crate::report(format_args!(
             "{verb} {id}: {}, {} files",
-            &revision[..revision.len().min(12)],
+            revision.get(..12).unwrap_or(revision),
             source.files.len()
         ))?;
     }

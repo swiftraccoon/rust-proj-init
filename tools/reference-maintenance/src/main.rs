@@ -1,3 +1,5 @@
+//! Command-line interface for maintaining and exporting the reference pack.
+
 use std::env;
 use std::path::PathBuf;
 
@@ -40,9 +42,12 @@ fn run() -> Result<()> {
             let mut options = sync::Options::default();
             let mut sources = Vec::new();
             for argument in args {
-                let argument = argument
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("Source IDs and options must be UTF-8"))?;
+                let argument = argument.into_string().map_err(|argument| {
+                    anyhow::anyhow!(
+                        "Source IDs and options must be UTF-8: {}",
+                        argument.display()
+                    )
+                })?;
                 match argument.as_str() {
                     "--check" => options.check = true,
                     "--locked" => options.locked = true,

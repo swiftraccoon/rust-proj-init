@@ -149,7 +149,7 @@ fn ignored_by_git(project: &Path, paths: &[String]) -> Result<Vec<String>> {
     let output = child.wait_with_output().context("run git check-ignore")?;
     let written = writer
         .join()
-        .map_err(|_| anyhow::anyhow!("check-ignore writer panicked"))?;
+        .map_err(|_payload| anyhow::anyhow!("check-ignore writer panicked"))?;
     // Exit status 0 lists ignored paths; 1 means none, 128 means no repository.
     if written.is_err() || !output.status.success() {
         return Ok(Vec::new());
@@ -313,7 +313,7 @@ mod tests {
         let manifest_path = source.join("references/manifest.json");
         let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
         manifest["sources"]["rust-api-guidelines"]["files"] =
-            serde_json::to_value(crate::manifest::inventory(&upstream)?)?;
+            serde_json::to_value(manifest::inventory(&upstream)?)?;
         fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
 
         let maintenance = source.join("tools/reference-maintenance");
@@ -582,9 +582,7 @@ mod tests {
         fs::write(source.join("docs/policy.md"), "policy")?;
         let project = temporary.path().join("project");
         fs::create_dir(&project)?;
-        let status = crate::git::command(Some(&project))
-            .args(["init", "-q"])
-            .status()?;
+        let status = git::command(Some(&project)).args(["init", "-q"]).status()?;
         assert!(status.success());
         fs::write(project.join(".gitignore"), "docs/\n")?;
 
@@ -601,7 +599,7 @@ mod tests {
         // Outside a Git work tree there is nothing to report.
         let plain = temporary.path().join("plain");
         fs::create_dir(&plain)?;
-        assert!(run(&source, &plain)?.ignored_by_git.is_empty());
+        assert_eq!(run(&source, &plain)?.ignored_by_git, Vec::<String>::new());
         Ok(())
     }
 

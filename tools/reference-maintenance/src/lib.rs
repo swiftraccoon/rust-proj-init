@@ -1,7 +1,5 @@
 //! Maintain local, pinned reference material and export it into Rust projects.
 
-#![forbid(unsafe_code)]
-
 pub mod export;
 pub mod git;
 pub mod manifest;
@@ -24,6 +22,10 @@ pub fn report(message: impl std::fmt::Display) -> std::io::Result<()> {
 }
 
 /// Locate the reference library containing this maintenance tool.
+///
+/// # Panics
+/// Panics if the crate was built outside a `tools/reference-maintenance`
+/// directory, whose two ancestors identify the library.
 pub fn reference_root() -> &'static std::path::Path {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

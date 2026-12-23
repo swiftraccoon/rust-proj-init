@@ -1,0 +1,31 @@
+# Dependency policy for cargo-deny. The documented check denies warnings, so an
+# exception that matches nothing fails until it is removed.
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[licenses]
+allow = ["0BSD", "Apache-2.0", "ISC", "MIT", "Unicode-3.0"]
+# The HTML parser's CSS crates are MPL-2.0. That copyleft covers changes to their
+# own files, and the tool uses them unmodified.
+exceptions = [
+  { crate = "cssparser", allow = ["MPL-2.0"] },
+  { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+  { crate = "dtoa-short", allow = ["MPL-2.0"] },
+  { crate = "selectors", allow = ["MPL-2.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+skip = [
+  { crate = "syn@2", reason = "required by derive_more-impl and phf_macros" },
+  { crate = "windows-link@0.2", reason = "required by parking_lot_core and windows-sys 0.61" },
+  { crate = "windows-sys@0.61", reason = "required by errno and tempfile" },
+]
+
+[sources]
+unknown-git = "deny"
+unknown-registry = "deny"

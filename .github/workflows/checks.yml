@@ -3,6 +3,9 @@ name: Checks
 on:
   push:
   pull_request:
+  schedule:
+    # Advisories and yanked releases appear without a commit to this repository.
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -32,6 +35,9 @@ jobs:
   quality:
     name: Formatting, lints, and documentation
     runs-on: ubuntu-latest
+    env:
+      # `-D warnings` does not cover Cargo's own lints, such as unused dependencies.
+      CARGO_BUILD_WARNINGS: deny
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,3 +53,18 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo +1.100.1 doc --manifest-path tools/reference-maintenance/Cargo.toml --locked --no-deps
+
+  dependencies:
+    name: Dependency advisories, licenses, and sources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the development toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install cargo-deny
+        run: cargo +1.100.1 install --locked cargo-deny@0.22.3
+      - name: Check dependencies
+        run: cargo +1.100.1 deny --manifest-path tools/reference-maintenance/Cargo.toml --locked check -D warnings

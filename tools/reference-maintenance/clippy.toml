@@ -1,0 +1,6 @@
+allow-indexing-slicing-in-tests = true
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+  { path = "std::panic::catch_unwind", reason = "recovering from a panic hides the bug that raised it" },
+]

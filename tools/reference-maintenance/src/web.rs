@@ -33,6 +33,11 @@ const ATTRIBUTION: &str = concat!(
 );
 
 /// Stage a web snapshot; locked restoration uses only locally available bytes.
+///
+/// # Errors
+/// Returns an error if the page cannot be downloaded or, for a locked restore,
+/// found locally, if its structure or license notice has changed, or if the
+/// snapshot cannot be written.
 pub fn snapshot(
     root: &Path,
     config: &Source,
@@ -166,8 +171,8 @@ fn resolve_link(base: &str, href: &str) -> String {
     }
     let (scheme, remainder) = base.split_once("://").unwrap_or(("https", base));
     let authority_end = remainder.find(['/', '?', '#']).unwrap_or(remainder.len());
-    let origin = format!("{scheme}://{}", &remainder[..authority_end]);
-    let base_target = &remainder[authority_end..];
+    let (authority, base_target) = remainder.split_at(authority_end);
+    let origin = format!("{scheme}://{authority}");
     let base_without_fragment = base_target.split('#').next().unwrap_or("");
     let base_path = base_without_fragment.split('?').next().unwrap_or("");
     if href.starts_with("//") {
@@ -187,20 +192,18 @@ fn resolve_link(base: &str, href: &str) -> String {
     let merged = if reference_path.starts_with('/') {
         reference_path.to_owned()
     } else {
-        let directory = match base_path.rfind('/') {
-            Some(index) => &base_path[..=index],
-            None => "/",
-        };
-        format!("{directory}{reference_path}")
+        let directory = base_path
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        format!("{directory}/{reference_path}")
     };
     format!("{origin}{}{suffix}", remove_dot_segments(&merged))
 }
 
 fn has_scheme(reference: &str) -> bool {
-    let Some(colon) = reference.find(':') else {
+    let Some((scheme, _)) = reference.split_once(':') else {
         return false;
     };
-    let scheme = &reference[..colon];
     scheme.starts_with(|character: char| character.is_ascii_alphabetic())
         && scheme.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
@@ -302,15 +305,18 @@ fn render_element(element: ElementRef<'_>, source_url: &str) -> Result<String> {
             content.trim(),
             resolve_link(source_url, element.attr("href").unwrap_or(""))
         ),
-        "h1" | "h2" | "h3" | "h4" => format!(
-            "\n\n{} {}\n\n",
-            "#".repeat(usize::from(tag.as_bytes()[1] - b'0')),
-            content.trim()
-        ),
+        "h1" => render_heading(1, &content),
+        "h2" => render_heading(2, &content),
+        "h3" => render_heading(3, &content),
+        "h4" => render_heading(4, &content),
         "li" => format!("\n- {}\n", collapse_whitespace(&content).trim()),
         "p" | "ul" | "ol" => format!("\n\n{}\n\n", content.trim()),
         _ => content,
     })
+}
+
+fn render_heading(level: usize, content: &str) -> String {
+    format!("\n\n{} {}\n\n", "#".repeat(level), content.trim())
 }
 
 fn render_table_rows(
@@ -365,9 +371,8 @@ fn normalize_blocks(input: &str) -> String {
                 output.push(character);
             }
             newlines += 1;
-        } else if newlines > 0 && matches!(character, ' ' | '\t') {
-            continue;
-        } else {
+        } else if newlines == 0 || !matches!(character, ' ' | '\t') {
+            // Indentation at the start of a line is dropped.
             output.push(character);
             newlines = 0;
         }
@@ -456,6 +461,8 @@ mod tests {
     #[test]
     fn download_reads_a_file_url_and_reports_failures() -> Result<()> {
         fn file_url(path: &Path) -> Result<String> {
+            use std::fmt::Write as _;
+
             let path = path.to_str().context("Fixture path must be UTF-8")?;
             let path = if cfg!(windows) {
                 path.replace('\\', "/")
@@ -473,7 +480,7 @@ mod tests {
                 {
                     url.push(char::from(byte));
                 } else {
-                    url.push_str(&format!("%{byte:02X}"));
+                    write!(url, "%{byte:02X}")?;
                 }
             }
             Ok(url)

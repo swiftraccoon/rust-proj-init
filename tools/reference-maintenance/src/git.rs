@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{BufRead, Cursor, Read, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -66,89 +66,11 @@ struct Entry {
 /// Write the selected tree at `commit` into `destination`, returning whether any
 /// tracked symlink had to be materialized as a copy of its target.
 fn export(cache: &Path, commit: &str, selection: &[String], destination: &Path) -> Result<bool> {
-    let mut arguments = vec!["ls-tree", "-r", "-z", commit, "--"];
-    arguments.extend(selection.iter().map(String::as_str));
-    let tree = output(Some(cache), &arguments)?;
-    let mut entries = Vec::new();
-    for record in tree
-        .split(|byte| *byte == 0)
-        .filter(|record| !record.is_empty())
-    {
-        let record = std::str::from_utf8(record).context("Git source filenames must be UTF-8")?;
-        let (metadata, name) = record
-            .split_once('\t')
-            .context("malformed Git tree entry")?;
-        let metadata: Vec<_> = metadata.split_whitespace().collect();
-        ensure!(
-            metadata.len() == 3
-                && metadata[1] == "blob"
-                && matches!(metadata[0], "100644" | "100755" | "120000")
-                && !name.is_empty()
-                && Path::new(name)
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_))),
-            "unsupported Git entry: {record}"
-        );
-        entries.push(Entry {
-            mode: metadata[0].into(),
-            object_id: metadata[2].into(),
-            name: name.into(),
-        });
-    }
-    ensure!(!entries.is_empty(), "no tracked source files found");
-    // `ls-tree` silently omits pathspecs that no longer exist, so a renamed
-    // license file or moved directory must not shrink the snapshot unnoticed.
-    for selected in selection {
-        let prefix = format!("{}/", selected.trim_end_matches('/'));
-        ensure!(
-            entries
-                .iter()
-                .any(|entry| entry.name == *selected || entry.name.starts_with(&prefix)),
-            "selected path {selected} is missing at commit {commit}; update the source selection"
-        );
-    }
-
-    // Batch reads preserve tracked files marked export-ignore and request only
-    // selected blobs from partial clones of the Rust compiler repository.
-    let input: String = entries
-        .iter()
-        .map(|entry| format!("{}\n", entry.object_id))
-        .collect();
-    let mut child = command(Some(cache))
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("start Git blob export")?;
-    let mut stdin = child.stdin.take().context("open Git batch input")?;
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let output = child.wait_with_output().context("read Git blob export")?;
-    writer
-        .join()
-        .map_err(|_| anyhow::anyhow!("Git input writer panicked"))??;
-    ensure!(
-        output.status.success(),
-        "Git blob export failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    let mut blobs = Cursor::new(output.stdout);
+    let entries = tracked_entries(cache, commit, selection)?;
+    let mut blobs = Cursor::new(batch_blobs(cache, &entries)?);
     let mut links = Vec::new();
     for entry in entries {
-        let mut header = String::new();
-        blobs.read_line(&mut header)?;
-        let header: Vec<_> = header.split_whitespace().collect();
-        ensure!(
-            header.len() == 3 && header[0] == entry.object_id && header[1] == "blob",
-            "missing Git blob: {}",
-            entry.object_id
-        );
-        let size = header[2].parse().context("invalid Git blob size")?;
-        let mut content = vec![0; size];
-        blobs.read_exact(&mut content)?;
-        let mut separator = [0];
-        blobs.read_exact(&mut separator)?;
-        ensure!(separator == *b"\n", "malformed Git batch response");
+        let content = next_blob(&mut blobs, &entry.object_id)?;
         let path = destination.join(&entry.name);
         if entry.mode == "120000" {
             links.push((
@@ -168,11 +90,113 @@ fn export(cache: &Path, commit: &str, selection: &[String], destination: &Path) 
             }
         }
     }
-    let destination = destination.canonicalize()?;
     let materialized = !links.is_empty();
+    materialize_links(links, &destination.canonicalize()?)?;
+    Ok(materialized)
+}
+
+/// List the files that `selection` covers in the tree at `commit`.
+fn tracked_entries(cache: &Path, commit: &str, selection: &[String]) -> Result<Vec<Entry>> {
+    let mut arguments = vec!["ls-tree", "-r", "-z", commit, "--"];
+    arguments.extend(selection.iter().map(String::as_str));
+    let entries = output(Some(cache), &arguments)?
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(parse_entry)
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(!entries.is_empty(), "no tracked source files found");
+    // `ls-tree` silently omits pathspecs that no longer exist, so a renamed
+    // license file or moved directory must not shrink the snapshot unnoticed.
+    for selected in selection {
+        let prefix = format!("{}/", selected.trim_end_matches('/'));
+        ensure!(
+            entries
+                .iter()
+                .any(|entry| entry.name == *selected || entry.name.starts_with(&prefix)),
+            "selected path {selected} is missing at commit {commit}; update the source selection"
+        );
+    }
+    Ok(entries)
+}
+
+/// Parse one `git ls-tree -z` record, accepting only files and symlinks whose
+/// paths stay inside the snapshot.
+fn parse_entry(record: &[u8]) -> Result<Entry> {
+    let record = std::str::from_utf8(record).context("Git source filenames must be UTF-8")?;
+    let (metadata, name) = record
+        .split_once('\t')
+        .context("malformed Git tree entry")?;
+    let fields: Vec<_> = metadata.split_whitespace().collect();
+    let [mode @ ("100644" | "100755" | "120000"), "blob", object_id] = fields[..] else {
+        bail!("unsupported Git entry: {record}");
+    };
+    ensure!(
+        !name.is_empty()
+            && Path::new(name)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "unsupported Git entry: {record}"
+    );
+    Ok(Entry {
+        mode: mode.into(),
+        object_id: object_id.into(),
+        name: name.into(),
+    })
+}
+
+/// Read every entry's content in the format of `git cat-file --batch`.
+///
+/// Batch reads preserve tracked files marked export-ignore and request only
+/// selected blobs from partial clones of the Rust compiler repository.
+fn batch_blobs(cache: &Path, entries: &[Entry]) -> Result<Vec<u8>> {
+    let mut input = String::new();
+    for entry in entries {
+        input.push_str(&entry.object_id);
+        input.push('\n');
+    }
+    let mut child = command(Some(cache))
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start Git blob export")?;
+    let mut stdin = child.stdin.take().context("open Git batch input")?;
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output().context("read Git blob export")?;
+    writer
+        .join()
+        .map_err(|_payload| anyhow::anyhow!("Git input writer panicked"))??;
+    ensure!(
+        output.status.success(),
+        "Git blob export failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(output.stdout)
+}
+
+/// Take the next object from a batch response, which must be blob `object_id`.
+fn next_blob(blobs: &mut Cursor<Vec<u8>>, object_id: &str) -> Result<Vec<u8>> {
+    let mut header = String::new();
+    blobs.read_line(&mut header)?;
+    let fields: Vec<_> = header.split_whitespace().collect();
+    let [found, "blob", size] = fields[..] else {
+        bail!("missing Git blob: {object_id}");
+    };
+    ensure!(found == object_id, "missing Git blob: {object_id}");
+    let mut content = vec![0; size.parse().context("invalid Git blob size")?];
+    blobs.read_exact(&mut content)?;
+    let mut separator = [0];
+    blobs.read_exact(&mut separator)?;
+    ensure!(separator == *b"\n", "malformed Git batch response");
+    Ok(content)
+}
+
+/// Replace each `(path, target)` symlink with a copy of its target, which must
+/// lie inside the canonical `destination`.
+fn materialize_links(mut pending: Vec<(PathBuf, String)>, destination: &Path) -> Result<()> {
     // A symlink may point at another symlink that appears later in the tree,
     // so resolve in passes until every target exists or no pass makes progress.
-    let mut pending = links;
     while !pending.is_empty() {
         let attempted = pending.len();
         let mut unresolved = Vec::new();
@@ -184,19 +208,20 @@ fn export(cache: &Path, commit: &str, selection: &[String], destination: &Path) 
                 continue;
             };
             ensure!(
-                source.starts_with(&destination) && source.is_file(),
+                source.starts_with(destination) && source.is_file(),
                 "symlink target outside snapshot or unavailable: {} -> {target}",
                 path.display()
             );
             fs::copy(source, &path)?;
         }
-        if unresolved.len() == attempted {
-            let (path, target) = &unresolved[0];
+        if unresolved.len() == attempted
+            && let Some((path, target)) = unresolved.first()
+        {
             bail!("symlink target unavailable: {} -> {target}", path.display());
         }
         pending = unresolved;
     }
-    Ok(materialized)
+    Ok(())
 }
 
 /// Export the selected source revision, fetching only when needed.

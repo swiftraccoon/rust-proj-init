@@ -53,7 +53,15 @@ cargo +1.100.1 fmt --manifest-path tools/reference-maintenance/Cargo.toml --all 
 cargo +1.100.1 clippy --manifest-path tools/reference-maintenance/Cargo.toml --locked --all-targets -- -D warnings
 cargo +1.100.1 test --manifest-path tools/reference-maintenance/Cargo.toml --locked
 cargo +1.100.1 run --manifest-path tools/reference-maintenance/Cargo.toml --locked -- sync --check
+cargo +1.100.1 deny --manifest-path tools/reference-maintenance/Cargo.toml --locked check -D warnings
 ```
+
+The crate's `Cargo.toml` and `clippy.toml` hold its lint policy, and `deny.toml`
+holds its dependency policy. Fix a finding instead of relaxing a policy; an
+unavoidable exception covers the smallest scope and states its reason. CI also
+sets `CARGO_BUILD_WARNINGS=deny`, which rejects unused dependencies. The last
+command needs cargo-deny (`cargo install --locked cargo-deny`) and network access
+for the advisory database.
 
 The maintenance crate pins Rust 1.100.1 in its `rust-toolchain.toml`; use the
 explicit toolchain above when running from the pack root. Its MSRV is Rust 1.88,

@@ -77,7 +77,9 @@ Maintenance development uses Rust 1.100.1, pinned in
 Run Cargo from that directory to select it automatically, or use
 `cargo +1.100.1` from the pack root. The nested pin leaves the consuming project's
 toolchain selection untouched. CI tests Rust 1.88 and 1.100 on Linux, macOS, and
-Windows; formatting, Clippy, and documentation checks use 1.100.
+Windows; formatting, Clippy, and documentation checks use 1.100. On every push
+and once a week, cargo-deny checks the crate's dependencies for advisories,
+licenses, duplicate versions, and unapproved sources.
 
 ```sh
 # Validate the checked-in snapshots offline.

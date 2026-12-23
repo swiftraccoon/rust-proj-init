@@ -7,97 +7,88 @@ use crate::manifest::Source;
 /// Return the supported sources without retrieval metadata.
 #[must_use]
 pub fn all() -> BTreeMap<String, Source> {
-    let mut sources = BTreeMap::new();
-    for (id, url, branch, license) in [
+    [
         (
             "rust-style-guide",
-            "https://github.com/rust-lang/rust.git",
-            "main",
-            "MIT OR Apache-2.0; see COPYRIGHT and license files",
-        ),
-        (
-            "rust-api-guidelines",
-            "https://github.com/rust-lang/api-guidelines.git",
-            "master",
-            "MIT OR Apache-2.0",
-        ),
-        (
-            "google-styleguide",
-            "https://github.com/google/styleguide.git",
-            "gh-pages",
-            concat!(
-                "Style guides: CC-BY-3.0; code samples and include/mdguide*.js: Apache-2.0; ",
-                "google-c-style.el: GPL-1.0-or-later OR Artistic (see file header); ",
-                "see README.md and file notices"
+            git(
+                "https://github.com/rust-lang/rust.git",
+                "main",
+                &[
+                    "src/doc/style-guide",
+                    "COPYRIGHT",
+                    "LICENSE-APACHE",
+                    "LICENSE-MIT",
+                ],
+                "MIT OR Apache-2.0; see COPYRIGHT and license files",
             ),
         ),
         (
+            "rust-api-guidelines",
+            git(
+                "https://github.com/rust-lang/api-guidelines.git",
+                "master",
+                &[],
+                "MIT OR Apache-2.0",
+            ),
+        ),
+        (
+            "google-styleguide",
+            git(
+                "https://github.com/google/styleguide.git",
+                "gh-pages",
+                &[],
+                concat!(
+                    "Style guides: CC-BY-3.0; code samples and include/mdguide*.js: Apache-2.0; ",
+                    "google-c-style.el: GPL-1.0-or-later OR Artistic (see file header); ",
+                    "see README.md and file notices"
+                ),
+            ),
+        ),
+        // Keep one normative text for each specification. Superseded drafts
+        // contradict the adopted versions, and the site sources carry package
+        // manifests that raise dependency alerts in every project holding the pack.
+        (
             "conventional-commits",
-            "https://github.com/conventional-commits/conventionalcommits.org.git",
-            "master",
-            "Repository LICENSE: MIT; published specification: CC-BY-3.0 (see site footer)",
+            git(
+                "https://github.com/conventional-commits/conventionalcommits.org.git",
+                "master",
+                &["content/v1.0.0/index.md", "LICENSE"],
+                "Repository LICENSE: MIT; published specification: CC-BY-3.0 (see site footer)",
+            ),
         ),
         (
             "semver",
-            "https://github.com/semver/semver.org.git",
-            "gh-pages",
-            "CC-BY-3.0; see specification attribution",
+            git(
+                "https://github.com/semver/semver.org.git",
+                "gh-pages",
+                &["spec/v2.0.0.md"],
+                "CC-BY-3.0; see specification attribution",
+            ),
         ),
-    ] {
-        sources.insert(
-            id.into(),
+        (
+            "google-timeless-documentation",
             Source {
-                kind: "git".into(),
-                url: url.into(),
-                branch: Some(branch.into()),
-                selection: Vec::new(),
-                license: license.into(),
-                transformations: Vec::new(),
-                commit: None,
-                retrieved_at: String::new(),
-                files: BTreeMap::new(),
+                kind: "web".into(),
+                url: "https://developers.google.com/style/timeless-documentation".into(),
+                license: "Text: CC-BY-4.0; code samples: Apache-2.0".into(),
+                ..Source::default()
             },
-        );
-    }
-    sources
-        .get_mut("rust-style-guide")
-        .expect("the Rust guide is included above")
-        .selection = [
-        "src/doc/style-guide",
-        "COPYRIGHT",
-        "LICENSE-APACHE",
-        "LICENSE-MIT",
+        ),
     ]
-    .map(String::from)
-    .into();
-    // Keep one normative text for each specification. Superseded drafts
-    // contradict the adopted versions, and the site sources carry package
-    // manifests that raise dependency alerts in every project holding the pack.
-    sources
-        .get_mut("conventional-commits")
-        .expect("Conventional Commits is included above")
-        .selection = ["content/v1.0.0/index.md", "LICENSE"]
-        .map(String::from)
-        .into();
-    sources
-        .get_mut("semver")
-        .expect("SemVer is included above")
-        .selection = vec!["spec/v2.0.0.md".into()];
-    sources.insert(
-        "google-timeless-documentation".into(),
-        Source {
-            kind: "web".into(),
-            url: "https://developers.google.com/style/timeless-documentation".into(),
-            branch: None,
-            selection: Vec::new(),
-            license: "Text: CC-BY-4.0; code samples: Apache-2.0".into(),
-            transformations: Vec::new(),
-            commit: None,
-            retrieved_at: String::new(),
-            files: BTreeMap::new(),
-        },
-    );
-    sources
+    .map(|(id, source)| (id.to_owned(), source))
+    .into()
+}
+
+/// Define a Git source; an empty `selection` keeps every tracked file.
+fn git(url: &str, branch: &str, selection: &[&str], license: &str) -> Source {
+    Source {
+        kind: "git".into(),
+        url: url.into(),
+        branch: Some(branch.into()),
+        selection: selection.iter().copied().map(String::from).collect(),
+        license: license.into(),
+        ..Source::default()
+    }
 }
 
 #[cfg(test)]
