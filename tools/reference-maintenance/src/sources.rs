@@ -70,6 +70,19 @@ pub fn all() -> BTreeMap<String, Source> {
     ]
     .map(String::from)
     .into();
+    // Keep one normative text for each specification. Superseded drafts
+    // contradict the adopted versions, and the site sources carry package
+    // manifests that raise dependency alerts in every project holding the pack.
+    sources
+        .get_mut("conventional-commits")
+        .expect("Conventional Commits is included above")
+        .selection = ["content/v1.0.0/index.md", "LICENSE"]
+        .map(String::from)
+        .into();
+    sources
+        .get_mut("semver")
+        .expect("SemVer is included above")
+        .selection = vec!["spec/v2.0.0.md".into()];
     sources.insert(
         "google-timeless-documentation".into(),
         Source {
@@ -85,4 +98,48 @@ pub fn all() -> BTreeMap<String, Source> {
         },
     );
     sources
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Result;
+
+    /// Files that dependency scanners read. Nothing installs them from a
+    /// snapshot, yet they raise alerts in every repository that commits the pack.
+    const PACKAGE_MANIFESTS: &[&str] = &[
+        "Cargo.lock",
+        "Cargo.toml",
+        "Dockerfile",
+        "Gemfile",
+        "Gemfile.lock",
+        "Pipfile",
+        "Pipfile.lock",
+        "composer.json",
+        "composer.lock",
+        "go.mod",
+        "go.sum",
+        "package-lock.json",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pom.xml",
+        "pyproject.toml",
+        "requirements.txt",
+        "yarn.lock",
+    ];
+
+    #[test]
+    fn snapshots_carry_no_package_manifests() -> Result<()> {
+        let manifest = crate::manifest::read(crate::reference_root())?;
+        assert!(!manifest.sources.is_empty());
+        for (id, source) in manifest.sources {
+            for path in source.files.keys() {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                assert!(
+                    !PACKAGE_MANIFESTS.contains(&name),
+                    "{id} carries {path}; narrow its selection"
+                );
+            }
+        }
+        Ok(())
+    }
 }

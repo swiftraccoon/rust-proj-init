@@ -1125,6 +1125,14 @@ Best practices for documentation comments:
 
 *   Clearly document invariants for unsafe functions and traits.
 
+*   Lifetime parameters normally need no documentation:
+    [descriptive names](#lifetimes) and the signature are enough, and restating
+    the signature in prose is noise. Document them only when the lifetimes
+    encode a contract that the signature alone does not explain, for example
+    what the separate `'scope` and `'env` lifetimes of
+    [`std::thread::scope`](https://doc.rust-lang.org/std/thread/fn.scope.html#lifetimes)
+    each stand for. In that rare case, explain it under a `# Lifetimes` heading.
+
 *   Use capitalization and punctuation.
 
 *   Don't explain the basics of the programming language. For example, don’t do
@@ -1179,7 +1187,7 @@ For example:
 
 ```rust
 /// Finds the first `FooItem` with the given `name`, or `None` if not present.
-// TODO: crbug.com/12345 - `name` should be &str, not String.
+// TODO: example.com/12345 - `name` should be &str, not String.
 pub fn get_named(items: &[FooItem], name: String) -> Option<&FooItem> {...}
 ```
 
@@ -1219,8 +1227,10 @@ If you do have to write unsafe code:
 *   Encapsulate unsafe code in a safe abstraction and isolate it from business
     logic as much as possible. Ideally, unsafe code should be in a separate
     crate with few dependencies beyond the standard library.
-*   Add a safety comment starting with `SAFETY:` that explains why the code is
-    correct.
+*   Write a `# Safety` doc-comment on unsafe abstractions explaining how to
+    soundly use those abstractions.
+*   Add a safety comment above `unsafe` blocks and impls starting with `SAFETY:`
+    that explains why the code is correct.
 *   Add a technical justification for unsafe code. Depending on context, this
     can be a justification for an individual unsafe block or a more general
     justification that covers an entire file or build target. The justification
@@ -1748,18 +1758,6 @@ for v in values {
 ### Don't call `panic::catch_unwind`
 
 Use of `panic::catch_unwind` is prohibited in first-party Rust code.
-
-Exceptions:
-
-*   It is acceptable as a defense in depth mechanism as long as it is never
-    *relied* upon for any properties. A codebase that is already attempting to
-    avoid panics may choose to wrap critical entry points with a `catch_unwind`
-    recovery mechanism just in case a panic slips through. Code authors must
-    convince the reviewer that the codebase is doing most of what it can to
-    avoid panics. This exception only applies to code that has the possibility
-    of being run with `panic=unwind` (so this does not apply to
-    <span class=chrome>Chrome</span>, <span class=android>Android</span>,
-    <span class=fuchsia>Fuchsia</span>).
 
 Rationale
 

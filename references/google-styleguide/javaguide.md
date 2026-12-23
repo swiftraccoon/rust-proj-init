@@ -899,7 +899,7 @@ package com.example.frozzler;
 ```java
 /// This is a module.
 @Deprecated
-@SuppressWarnings("CheckReturnValue") // TODO(b/123): Fix existing CRV violations.
+@SuppressWarnings("CheckReturnValue") // TODO(b/12345): Fix existing CRV violations.
 module com.example.frozzler { ... }
 ```
 
@@ -997,7 +997,7 @@ out how to get more details.
 <div class='goodcode'></div>
 
 ```java
-// TODO: crbug.com/12345678 - Remove this after the 2047q4 compatibility window expires.
+// TODO: example.com/12345678 - Remove this after the 2047q4 compatibility window expires.
 ```
 
 Avoid adding TODOs that refer to an individual or team as the context:
@@ -1005,7 +1005,7 @@ Avoid adding TODOs that refer to an individual or team as the context:
 <div class='badcode'></div>
 
 ```java
-// TODO: @yourusername - File an issue and use a '*' for repetition.
+// TODO: username - File an issue and use a '*' for repetition.
 ```
 
 If your `TODO` is of the form "At a future date do something" make sure that you
@@ -1345,8 +1345,11 @@ Do not override `Object.finalize`. Finalization support is
 
 #### 7.1.1 General form
 
-Both Markdown Javadoc and Traditional Javadoc are acceptable. Markdown Javadoc
-looks like this example:
+Markdown Javadoc is preferred for new Javadoc comments, though Traditional
+Javadoc is also acceptable. Avoid mixing both styles within the same file; when
+editing an existing file, match the style already used there.
+
+Markdown Javadoc looks like this example:
 
 ```java
 /// Javadoc text is written here,
@@ -1379,14 +1382,14 @@ single line. Note that this only applies when there are no block tags such as
 
 #### 7.1.2 Paragraphs
 
+With Markdown Javadoc, paragraphs are separated as usual for Markdown, by a line
+that is blank apart from the leading `///`. No `<p>` is needed.
+
 With Traditional Javadoc, one blank line—that is, a line containing only the
 aligned leading asterisk (`*`)—appears between paragraphs, and before the group
 of block tags if present. Each paragraph except the first has `<p>` immediately
 before the first word, with no space after it. HTML tags for other block-level
 elements, such as `<ul>` or `<table>`, are *not* preceded with `<p>`.
-
-With Markdown Javadoc, paragraphs are separated as usual for Markdown, by a line
-that is blank apart from the leading `///`. No `<p>` is needed.
 
 <a id="s7.1.3-javadoc-at-clauses"></a> <!-- historical link -->
 
@@ -1397,9 +1400,9 @@ that is blank apart from the leading `///`. No `<p>` is needed.
 Any of the standard "block tags" that are used appear in the order `@param`,
 `@return`, `@throws`, `@deprecated`, and these four types never appear with an
 empty description. When a block tag doesn't fit on a single line, continuation
-lines are indented four (or more) spaces from the position of the `@` for
-Traditional Javadoc, and exactly two spaces for Markdown Javadoc. (A four-space
-indentation in Markdown is interpreted as an indented code block in some
+lines are indented exactly two spaces from the position of the `@` for Markdown
+Javadoc, and four (or more) spaces for Traditional Javadoc. (A four-space
+indentation in Markdown would be interpreted as an indented code block in some
 contexts.)
 
 <a id="s7.2-summary-fragment"></a>

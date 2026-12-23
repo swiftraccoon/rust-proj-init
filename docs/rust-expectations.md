@@ -97,6 +97,10 @@ untrusted input and ordinary I/O failures. When a proven invariant justifies
 assertions. Prefer matching and `if let` to checking a variant and then unwrapping
 it. Use loops when they express control flow more clearly than combinator chains.
 
+Do not call `panic::catch_unwind` in project-owned code. It catches nothing in a
+build that uses `panic = "abort"`, and recovering from a panic hides the bug that
+raised it.
+
 Do not swallow errors, conceal incomplete behavior behind a success return, or
 introduce broad lint allowances. A lint exception should cover the smallest
 relevant scope and explain its reason.
@@ -108,6 +112,9 @@ justification, a small reviewable boundary, and `SAFETY:` comments explaining
 the actual invariants. Document caller obligations on unsafe APIs. Use tests and
 appropriate analysis tools for the risks involved; measure performance when
 performance is the justification for unsafe code.
+
+Name the ABI on every `extern` item: write `extern "C" fn` and
+`unsafe extern "C"` blocks, never a bare `extern`.
 
 Use concurrency only when the workload needs it. Choose the runtime, ownership,
 synchronization, cancellation, and shutdown model explicitly. Respect the chosen

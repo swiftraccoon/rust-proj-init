@@ -1,5 +1,12 @@
 # Google C++ Style Guide
 
+<style>
+h5 > a.anchorjs-link,
+h6 > a.anchorjs-link {
+  display: none;
+}
+</style>
+
 <!-- mdformat off -->
 * TOC
 {:toc}
@@ -12,13 +19,6 @@
 
      NB: Must come after the [TOC].
      {% raw %} -->
-
-<style>
-h5 > a.anchorjs-link,
-h6 > a.anchorjs-link {
-  display: none;
-}
-</style>
 
 <a id="Background"></a>
 
@@ -1832,7 +1832,7 @@ figure out exactly which overload is being called.
 
 You may write a function that takes a `const std::string&` and overload it with
 another that takes `const char*`. However, in this case consider
-<code>std::string_view </code> instead.
+`std::string_view` instead.
 
 <div class='neutralcode'></div>
 
@@ -3802,6 +3802,109 @@ documentation.
 Use only coroutine libraries that have been approved for project-wide use by
 your project leads. Do not roll your own promise or awaitable types.
 
+<a id="ranges"></a>
+
+### Range Factories, Adaptors, and Views
+
+Do not use range factories or adaptors ("views"), nor define your own. Do not
+use the `|` (bitwise-or) operator on ranges as a "pipe" operation.
+
+##### Definition
+
+C++20 introduced range "factories" and "adaptors" (collectively known as
+"views"), such as `std::views::filter` and `std::views::transform`. These
+construct lazily-evaluated "pull"-based sequence transformations, and are often
+composed using `|` as a shell-style "pipe" syntax.
+
+##### Pros
+
+*   Views provide a concise, declarative syntax for composing sequence
+    transformations, avoiding verbose nested loops and boilerplate temporary
+    variables.
+*   Lazy evaluation avoids intermediate container allocations and skips
+    unnecessary computation when only a subset of elements is consumed (e.g., if
+    stopping after some number of items).
+*   Range factories (such as `std::views::iota` or `std::views::istream`) allow
+    representing and operating on infinite or dynamically generated sequences
+    that cannot be stored in memory.
+
+##### Cons
+
+*   Views are prone to unexpected mutation during iteration. Because many views
+    contain cached state to satisfy iterator category requirements, iterating
+    over a view can mutate the view object, making some views non-const iterable
+    and causing subtle bugs if a view is iterated multiple times or across
+    threads. (In particular, the view's `begin()` function may internally cache
+    its result if it can't otherwise be guaranteed to be constant-time.)
+*   Views have complex lifetime semantics, making them susceptible to lifetime
+    and dangling reference bugs. Chaining views over temporary containers or
+    capturing references in view pipelines easily results in undefined behavior.
+*   Composing multiple views produces deeply nested template types. This creates
+    substantial compile-time overhead, and generates voluminous, impenetrable
+    compiler diagnostics when errors occur.
+*   Compilers often struggle to optimize through layers of lazy iterator
+    wrappers, frequently resulting in worse runtime performance and larger code
+    size than simple loops or eager transformations.
+*   The use of `operator|` to chain range adaptors or functions may be
+    surprising to readers, and violates the long-standing
+    [Operator Overloading](#Operator_Overloading) rules against operator
+    overloading with surprising semantics (which even explicitly call out use of
+    bitwise-or "as a shell-style pipe" as an anti-pattern).
+
+##### Decision
+
+Concretely:
+
+*   Do not use anything in the `std::ranges::views` or `std::views` namespaces
+    (e.g., `std::views::filter`, `std::views::iota`, etc.).
+*   Do not use any symbols in the `std::ranges` namespace containing the word
+    `view` in their name (e.g., `std::ranges::filter_view`, `std::ranges::view`,
+    `std::ranges::view_interface`, etc.).
+*   Do not use `operator|` with ranges to pipe ranges into functions or compose
+    adaptors (e.g., do not write `range | func` or `func1 | func2`). Call
+    functions using standard function call syntax.
+
+Other APIs defined in `<ranges>` or `std::ranges` are permitted. For avoidance
+of doubt: the use of the range-constructor `std::ranges::subrange` is permitted,
+even though it is implemented as a subtype of `view_interface`.
+
+To filter, transform, or process sequences of data, use standard range-based for
+loops, or eager algorithms (e.g. `std::ranges::transform`).
+
+<div class='badcode'></div>
+
+```cpp
+// Do not use range views or adaptors:
+auto evens = std::views::filter(my_vector, IsEven);
+
+// Do not use operator| to pipe ranges:
+auto results = my_vector | std::views::filter(IsEven);
+
+// Do not use view types directly:
+std::ranges::filter_view evens(my_vector, IsEven);
+
+// Do not define custom view types:
+class MyView : public std::ranges::view_interface<MyView> { ... };
+```
+
+<div class='goodcode'></div>
+
+```cpp
+// Pass a container directly to an eager algorithm, with projections if needed:
+std::ranges::sort(users, {}, GetUsername);
+
+// Adapt an iterator pair into a range using subrange:
+auto sub = std::ranges::subrange(it, my_vector.end());
+std::ranges::for_each(sub, ProcessItem);
+
+// Filter and process using a normal for-loop:
+for (const auto& item : my_vector) {
+  if (IsEven(item)) {
+    ProcessItem(item);
+  }
+}
+```
+
 <a id="Disallowed_Stdlib"></a>
 
 ### Disallowed standard library features
@@ -4342,7 +4445,7 @@ different values. For example:
 ```cpp
 template <int kMaxAttempts>
 class ExponentialBackoff final {
-  static constexpr absl::string_view kLogTag = "exponential backoff";
+  static constexpr std::string_view kLogTag = "exponential backoff";
   ...
 };
 ```
@@ -4355,10 +4458,10 @@ For example:
 <div class='goodcode'></div>
 
 ```cpp
-void ComputeFoo(absl::string_view suffix) {
+void ComputeFoo(std::string_view suffix) {
   // Either of these is acceptable.
-  const absl::string_view kPrefix = "prefix";
-  const absl::string_view prefix = "prefix";
+  const std::string_view kPrefix = "prefix";
+  const std::string_view prefix = "prefix";
   ...
 }
 ```
@@ -4366,7 +4469,7 @@ void ComputeFoo(absl::string_view suffix) {
 <div class='badcode'></div>
 
 ```cpp
-void ComputeFoo(absl::string_view suffix) {
+void ComputeFoo(std::string_view suffix) {
   // Bad - different invocations of ComputeFoo give kCombined different values.
   const std::string kCombined = absl::StrCat(kPrefix, suffix);
   ...
@@ -4648,7 +4751,7 @@ Here is an example:
 //    std::unique_ptr<Iterator> iter = table->NewIterator();
 //    iter->Seek(start_word);
 //    return iter;
-std::unique_ptr<Iterator> GetIterator(absl::string_view start_word) const;
+std::unique_ptr<Iterator> GetIterator(std::string_view start_word) const;
 ```
 
 However, do not be unnecessarily verbose or state the completely obvious.
@@ -4855,8 +4958,8 @@ name that is given.
 ```cpp
 // TODO(bug 12345): remove the "Last visitors" feature.
 // TODO(example.com/my-design-doc): Manually fix up this code the next time it's touched.
-// TODO(kl@gmail.com): Use a "*" here for concatenation operator.
-// TODO(Zeke): change this to use relations.
+// TODO(user@example.com): Use a "*" here for concatenation operator.
+// TODO(username): change this to use relations.
 ```
 
 If your `TODO` is of the form "At a future date do something" make sure that you
@@ -4872,6 +4975,9 @@ to follow if everyone uses the same style. Individuals may not agree with every
 aspect of the formatting rules, and some of the rules may take some getting used
 to, but it is important that all project contributors follow the style rules so
 that they can all read and understand everyone's code easily.
+
+Formatting produced by `clang-format` using Google style is acceptable even
+where it deviates slightly from these rules.
 
 To help you format code correctly, we've created a
 [settings file for emacs](https://raw.githubusercontent.com/google/styleguide/gh-pages/google-c-style.el).
@@ -4928,6 +5034,8 @@ A line may exceed 80 characters if it is
 *   a [header guard.](#The__define_Guard)
 
 *   a using-declaration.
+
+*   formatted that way by `clang-format` using Google style.
 
 <a id="Non-ASCII_Characters"></a>
 

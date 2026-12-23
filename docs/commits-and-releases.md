@@ -51,9 +51,13 @@ feat(config)!: require explicit storage paths
 BREAKING CHANGE: replace the implicit working-directory path with a storage_path setting.
 ```
 
-Keep each commit coherent. Split independent changes when practical. If a project
-uses squash merging, ensure the final squash message communicates the complete
-change and breaking status. Do not rewrite published history to adjust messages.
+Make one commit per purpose, including the code, tests, docs, and settings it
+needs. Choose the type by that purpose. This rule takes precedence over the
+specification's FAQ, which advises splitting a commit that fits more than one type.
+
+If a project uses squash merging, ensure the final squash message communicates the
+complete change and breaking status. Do not rewrite published history to adjust
+messages.
 
 ## Define compatibility before choosing a version
 

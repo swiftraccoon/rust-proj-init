@@ -1482,6 +1482,8 @@ projects supporting an extremely wide variety of environments.
 
 #### 2.20.4 Decision
 
+<a id="from-future-imports"></a>
+
 ##### from \_\_future\_\_ imports
 
 Use of `from __future__ import` statements is encouraged. It allows a given
@@ -2906,13 +2908,13 @@ out how to get more details.
 <div class='goodcode'></div>
 
 ```python
-# TODO(crbug.com/192795): Investigate cpufreq optimizations.
+# TODO(example.com/12345): Investigate cpufreq optimizations.
 ```
 
 Old style, formerly recommended, but discouraged for use in new code:
 
 ```python
-# TODO: crbug.com/192795 - Investigate cpufreq optimizations.
+# TODO: example.com/12345 - Investigate cpufreq optimizations.
 ```
 
 Avoid adding TODOs that refer to an individual or team as the context:
@@ -2920,7 +2922,7 @@ Avoid adding TODOs that refer to an individual or team as the context:
 <div class='badcode'></div>
 
 ```python
-# TODO(@yourusername): File an issue and use a '*' for repetition.
+# TODO(username): File an issue and use a '*' for repetition.
 ```
 
 If your `TODO` is of the form "At a future date do something" make sure that you
@@ -3686,8 +3688,13 @@ You can declare aliases of complex types.
 
 *   The name of an alias should be CapWorded. If the alias is used only in this
     module, it should be \_Private.
-*   The alias should be type-annotated as `typing.TypeAlias`, to distinguish it
-    from a non-type global variable.
+*   Declare aliases with a
+    [`type` statement](https://docs.python.org/reference/simple_stmts.html#the-type-statement)
+    (`type _Name = ...`) or `typing.TypeAlias` (`_Name: TypeAlias = ...`).
+*   Prefer `type` in new code. It needs no import, evaluates lazily for forward
+    references, and scopes type parameters (`type Matrix[T] = ...`).
+*   When wishing to use a type alias that was defined with a `type` statement in
+    an `isinstance` check, use the alias' `__value__` attribute.
 *   Do not use type aliases as a substitute for the `from module import symbol`
     idiom, which is [not allowed](#imports).
 
@@ -3695,6 +3702,15 @@ You can declare aliases of complex types.
 
 ```python
 Yes:
+type _LossAndGradient = tuple[tf.Tensor, tf.Tensor]
+type ComplexMap[K] = Mapping[K, _LossAndGradient]
+```
+
+<div class='goodcode'></div>
+
+```python
+Yes:
+# Legacy explicit TypeAlias (prefer `type` in new code).
 from typing import TypeAlias
 
 _LossAndGradient: TypeAlias = tuple[tf.Tensor, tf.Tensor]
@@ -3708,12 +3724,15 @@ No:
 import immutabledict
 
 immutabledict = immutabledict.immutabledict
+
+# Bare assignments look like ordinary variables to readers and type checkers.
+_LossAndGradient = tuple[tf.Tensor, tf.Tensor]
 ```
 
 ```python
 # Acceptable for convenience (provided the alias is not used in a public API,
 # such as a public function's signature, of this module).
-_ShortName: TypeAlias = other_module.SignificantlyInconvenientlyLongName
+type _ShortName = other_module.SignificantlyInconvenientlyLongName
 ```
 
 <a id="s3.19.7-ignoring-types"></a>

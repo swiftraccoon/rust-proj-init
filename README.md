@@ -37,11 +37,13 @@ Start with [AGENTS.md](AGENTS.md). The working policies are:
 | Semantic Versioning 2.0.0 | [Specification](references/semver/spec/v2.0.0.md) |
 
 The Google repository includes the source for its rendered Rust guide. The Rust
-compiler repository is limited to its style-guide subtree and license notices;
-the other Git sources contain their tracked repository files. The timeless
-documentation snapshot includes the original HTML and a readable Markdown copy.
-SemVer's tracked symlink is stored as a regular copy of its target; this
-transformation is recorded in the manifest so the pack needs no symlinks.
+compiler repository is limited to its style-guide subtree and license notices.
+Conventional Commits and SemVer are limited to the one adopted version of each
+specification, in the authoritative English text, so no superseded draft can be
+mistaken for a rule. The other Git sources contain their tracked repository
+files. The timeless documentation snapshot includes the original HTML and a
+readable Markdown copy. No snapshot carries package manifests, which would raise
+dependency alerts in every project that commits the pack.
 See [source provenance and licenses](references/README.md).
 
 ## Copy into a Rust project
