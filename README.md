@@ -70,12 +70,12 @@ access for upstream updates. Project-owned tools and tests are Rust. The first
 build downloads Cargo dependencies; the reference documents themselves are
 readable without any tools.
 
-Maintenance development uses Rust 1.96.0, pinned in
+Maintenance development uses Rust 1.100.1, pinned in
 [`tools/reference-maintenance/rust-toolchain.toml`](tools/reference-maintenance/rust-toolchain.toml).
 Run Cargo from that directory to select it automatically, or use
-`cargo +1.96.0` from the pack root. The nested pin leaves the consuming project's
-toolchain selection untouched. CI tests Rust 1.88 and 1.96 on Linux, macOS, and
-Windows; formatting, Clippy, and documentation checks use 1.96.
+`cargo +1.100.1` from the pack root. The nested pin leaves the consuming project's
+toolchain selection untouched. CI tests Rust 1.88 and 1.100 on Linux, macOS, and
+Windows; formatting, Clippy, and documentation checks use 1.100.
 
 ```sh
 # Validate the checked-in snapshots offline.

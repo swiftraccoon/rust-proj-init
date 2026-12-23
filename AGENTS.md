@@ -49,13 +49,13 @@ them here does not make them instructions for the consuming Rust project.
 Validate maintenance changes with:
 
 ```sh
-cargo +1.96.0 fmt --manifest-path tools/reference-maintenance/Cargo.toml --all -- --check
-cargo +1.96.0 clippy --manifest-path tools/reference-maintenance/Cargo.toml --locked --all-targets -- -D warnings
-cargo +1.96.0 test --manifest-path tools/reference-maintenance/Cargo.toml --locked
-cargo +1.96.0 run --manifest-path tools/reference-maintenance/Cargo.toml --locked -- sync --check
+cargo +1.100.1 fmt --manifest-path tools/reference-maintenance/Cargo.toml --all -- --check
+cargo +1.100.1 clippy --manifest-path tools/reference-maintenance/Cargo.toml --locked --all-targets -- -D warnings
+cargo +1.100.1 test --manifest-path tools/reference-maintenance/Cargo.toml --locked
+cargo +1.100.1 run --manifest-path tools/reference-maintenance/Cargo.toml --locked -- sync --check
 ```
 
-The maintenance crate pins Rust 1.96.0 in its `rust-toolchain.toml`; use the
+The maintenance crate pins Rust 1.100.1 in its `rust-toolchain.toml`; use the
 explicit toolchain above when running from the pack root. Its MSRV is Rust 1.88,
 which is tested separately in CI. The nested pin leaves consuming projects'
 toolchain selection to those projects.

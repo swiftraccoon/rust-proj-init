@@ -113,10 +113,10 @@ directory together.
 Review the manifest and source diffs, then reconcile adopted policies and run:
 
 ```sh
-cargo +1.96.0 run --locked --manifest-path tools/reference-maintenance/Cargo.toml -- sync --check
-cargo +1.96.0 fmt --manifest-path tools/reference-maintenance/Cargo.toml --all -- --check
-cargo +1.96.0 clippy --locked --manifest-path tools/reference-maintenance/Cargo.toml --all-targets -- -D warnings
-cargo +1.96.0 test --locked --manifest-path tools/reference-maintenance/Cargo.toml
+cargo +1.100.1 run --locked --manifest-path tools/reference-maintenance/Cargo.toml -- sync --check
+cargo +1.100.1 fmt --manifest-path tools/reference-maintenance/Cargo.toml --all -- --check
+cargo +1.100.1 clippy --locked --manifest-path tools/reference-maintenance/Cargo.toml --all-targets -- -D warnings
+cargo +1.100.1 test --locked --manifest-path tools/reference-maintenance/Cargo.toml
 git diff --check
 ```
 
@@ -157,10 +157,10 @@ to build it; pass `--root /path/to/reference-pack` before the command to select
 another pack. Fetching upstream changes still needs network access and Git, and
 the web page is downloaded with the system `curl`.
 Project-owned maintenance tools and tests use Rust. Maintenance development uses
-Rust 1.96.0, pinned in
+Rust 1.100.1, pinned in
 `tools/reference-maintenance/rust-toolchain.toml`; the minimum supported version
 is Rust 1.88. Run Cargo from that crate's directory to select the pin
-automatically, or use `cargo +1.96.0` from the pack root. `--manifest-path`
+automatically, or use `cargo +1.100.1` from the pack root. `--manifest-path`
 selects a Cargo manifest without selecting its directory's Rustup toolchain.
 The nested pin does not select a toolchain for the consuming project.
 
